@@ -4,6 +4,12 @@ from scipy.spatial.distance import squareform
 from itertools import combinations
 
 
+def _check_ploidy(ploidy):
+    """Raises ValueError unless ploidy is 1 or 2."""
+    if ploidy not in (1, 2):
+        raise ValueError("ploidy should be 1 or 2")
+
+
 class MutEffect:
     """
     A class to represent mutational effects on mean, variance, and correlation of noise of traits.
@@ -136,7 +142,7 @@ class Generation:
         Fitness of parents, a 1D array of length N.
         fitness[i] holds the fitness of individual i.
     n_offspring : np.ndarray
-        Number of offspring, a 1D array of length N whose sum should be 2N.
+        Number of offspring, a 1D array of length N whose sum should be ploidy * N.
         n_offspring[i] holds the number of offspring of parent individual i.
         Selfing is allowed, and in case of selfing, the number of offspring is counted twice.
     genotype_next : np.ndarray
@@ -146,13 +152,16 @@ class Generation:
         Number of traits.
     N : int
         Number of individuals.
+    ploidy : int
+        Ploidy, 1 or 2. Genotype takes values 0, ..., ploidy.
     """
     def __init__(self, genotype: np.ndarray, 
                  genotype_next: np.ndarray,
                  breed_val: BreedVal, 
                  phenotype: np.ndarray, 
                  fitness: np.ndarray,
-                 n_offspring: np.ndarray
+                 n_offspring: np.ndarray,
+                 ploidy: int = 2
                 ):
         self.genotype = genotype
         self.genotype_next = genotype_next
@@ -160,10 +169,11 @@ class Generation:
         self.phenotype = phenotype
         self.fitness = fitness
         self.n_offspring = n_offspring
+        self.ploidy = ploidy
     def allele_freqs(self):
-        return (self.genotype.mean(axis=1)/2)[np.newaxis, :]
+        return (self.genotype.mean(axis=1)/self.ploidy)[np.newaxis, :]
     def allele_freqs_next(self):
-        return (self.genotype_next.mean(axis=1)/2)[np.newaxis, :]
+        return (self.genotype_next.mean(axis=1)/self.ploidy)[np.newaxis, :]
 
 
 
@@ -190,7 +200,7 @@ class Generations(Generation):
         Fitness matrices of parents, a 2D array of shape (n_gen, N).
         fitness[t, i] holds the fitness of individual i at generation t.
     n_offspring : np.ndarray
-        Number of offspring, a 2D array of shape (n_gen, N) whose sum over axis 1 should be 2N.
+        Number of offspring, a 2D array of shape (n_gen, N) whose sum over axis 1 should be ploidy * N.
         n_offspring[t, i] holds the number of offspring of parent individual i at generation t.
         Selfing is allowed, and in case of selfing, the number of offspring is counted twice.
     genotype_next : np.ndarray
@@ -211,17 +221,18 @@ class Generations(Generation):
         self.n_gen = n_gen
     def allele_freqs(self):
         #return np.array([genotype.mean(axis=1)/2 for genotype in generations.genotype_next])
-        return np.array([genotype.mean(axis=1)/2 for genotype in self.genotype])
+        return np.array([genotype.mean(axis=1)/self.ploidy for genotype in self.genotype])
     def allele_freqs_next(self):
         #return np.array([genotype.mean(axis=1)/2 for genotype in generations.genotype_next])
-        return np.array([genotype_next.mean(axis=1)/2 for genotype_next in self.genotype_next])
+        return np.array([genotype_next.mean(axis=1)/self.ploidy for genotype_next in self.genotype_next])
     def generation(self, t):
         return Generation(genotype = self.genotype[t], 
                           breed_val = self.breed_val[t], 
                           fitness = self.fitness[t], 
                           genotype_next = self.genotype_next[t], 
                           n_offspring = self.n_offspring[t], 
-                          phenotype = self.phenotype[t]
+                          phenotype = self.phenotype[t],
+                          ploidy = self.ploidy
                          )
     def allele_freq_last(self):
         return self.generation(-1).allele_freqs_next()[0]
@@ -259,7 +270,7 @@ class SampleData:
 
 
 
-def comp_breed_val(mut_effect: MutEffect, genotype: np.ndarray):
+def comp_breed_val(mut_effect: MutEffect, genotype: np.ndarray, ploidy: int = 2):
     """
     Computes breeding value from mutation effect and genotype.
 
@@ -269,15 +280,18 @@ def comp_breed_val(mut_effect: MutEffect, genotype: np.ndarray):
         Mutation effect.
     genotype : np.ndarray
         2D array representing a genotype table.
+    ploidy : int, default 2
+        Ploidy, 1 or 2. The breeding value is the effect averaged over gene copies.
 
     Returns
     -------
     BreedVal
         Breeding value.
     """
-    A_m = 1/2 * mut_effect.mean @ genotype
-    A_lnv = 1/2 * mut_effect.ln_var @ genotype
-    A_c = 1/2 * mut_effect.artanh_cor @ genotype
+    _check_ploidy(ploidy)
+    A_m = 1/ploidy * mut_effect.mean @ genotype
+    A_lnv = 1/ploidy * mut_effect.ln_var @ genotype
+    A_c = 1/ploidy * mut_effect.artanh_cor @ genotype
     return BreedVal(mean = A_m, ln_var = A_lnv, artanh_cor = A_c)
 
 
@@ -362,7 +376,7 @@ def cov_mtx(var, cov):
 
 
 
-def comp_alpha_m(G_m, L_m_diag, mu, N):
+def comp_alpha_m(G_m, L_m_diag, mu, N, ploidy=2):
     """
     Computes alpha_m (allelic effect on mean) that results in the diagonal of the given G_m under coalescent.
     Note the sign of genetic covariance is not considered. Returned alpha is always positive.
@@ -376,7 +390,9 @@ def comp_alpha_m(G_m, L_m_diag, mu, N):
     mu : float
         mutation rate
     N : int
-        Diploid population size
+        Population size (number of individuals)
+    ploidy : int, default 2
+        Ploidy, 1 or 2. The leading 2 in the formula is kept for both.
 
     Returns
     -------
@@ -385,10 +401,10 @@ def comp_alpha_m(G_m, L_m_diag, mu, N):
     """
     G_m = np.asarray(G_m)
     L_m_diag = np.asarray(L_m_diag)
-    return np.sqrt((2 * np.diag(G_m))/(mu * L_m_diag * (2 * N - 1)))
+    return np.sqrt((2 * np.diag(G_m))/(mu * L_m_diag * (ploidy * N - 1)))
 
 
-def comp_L_ij(G_m, L_m_diag, mu, N):
+def comp_L_ij(G_m, L_m_diag, mu, N, ploidy=2):
     """
     Computes L_ij (the number of loci with pleiotropic allelic effect on traits i and j) that results in the given G_m.
 
@@ -401,7 +417,9 @@ def comp_L_ij(G_m, L_m_diag, mu, N):
     mu : float
         mutation rate
     N : int
-        Diploid population size
+        Population size (number of individuals)
+    ploidy : int, default 2
+        Ploidy, 1 or 2. The leading 2 in the formula is kept for both.
 
     Returns
     -------
@@ -413,7 +431,7 @@ def comp_L_ij(G_m, L_m_diag, mu, N):
     # Number of traits
     n = L_m_diag.size 
     # Compute allelic effect alpha_m
-    alpha_m = comp_alpha_m(G_m, L_m_diag, mu, N) 
+    alpha_m = comp_alpha_m(G_m, L_m_diag, mu, N, ploidy) 
     # Make output array
     L_out = np.zeros((n,n))
     np.fill_diagonal(L_out, L_m_diag)
@@ -422,7 +440,7 @@ def comp_L_ij(G_m, L_m_diag, mu, N):
         G_ij = abs(G_m[i,j])
         alpha_i = alpha_m[i]
         alpha_j = alpha_m[j]
-        L_out[i, j] = (2 * G_ij)/(alpha_i * alpha_j * mu * (2 * N - 1))
+        L_out[i, j] = (2 * G_ij)/(alpha_i * alpha_j * mu * (ploidy * N - 1))
         L_out[j, i] = L_out[i, j]
     return L_out
 

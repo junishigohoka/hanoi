@@ -1,13 +1,15 @@
 from .hanoi import *
+from .hanoi import _check_ploidy
 from .fitness import *
 import numpy as np
 import math, os
 #import jax.numpy as jnp
 from scipy.spatial.distance import squareform
+from scipy.stats import binom
 import concurrent.futures as futures
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor, as_completed
 
-def sim_generation(mut_effect, genotype, mut_rate, fit_func, mean_0, v_0, r_0=None, **kwargs):
+def sim_generation(mut_effect, genotype, mut_rate, fit_func, mean_0, v_0, r_0=None, ploidy=2, **kwargs):
     """
     Simulates one generation.
 
@@ -30,6 +32,8 @@ def sim_generation(mut_effect, genotype, mut_rate, fit_func, mean_0, v_0, r_0=No
     r_0 : np.ndarray, optional
         1D array of length choose(n, 2) representing baseline correlation of noise between
         trait pairs for a genotype of 0000... Not needed if n = 1.
+    ploidy : int, default 2
+        Ploidy, 1 (haploid) or 2 (diploid). Genotype takes values 0, ..., ploidy.
     **kwargs
         Extra arguments passed to the fitness function.
         For more details, see `fit_neutral`, `fit_gaus`, `fit_multimodal`, `fit_step` and `fit_sigmoid`.
@@ -39,10 +43,11 @@ def sim_generation(mut_effect, genotype, mut_rate, fit_func, mean_0, v_0, r_0=No
     Generation
         The simulated generation.
     """
+    _check_ploidy(ploidy)
     popsize = genotype.shape[1]
     
     # Breeding value
-    A = comp_breed_val(mut_effect=mut_effect, genotype=genotype)
+    A = comp_breed_val(mut_effect=mut_effect, genotype=genotype, ploidy=ploidy)
     
     # Phenotype
     z = sim_pheno(breed_val=A, mean_0=mean_0, v_0 = v_0, r_0 = r_0)
@@ -62,11 +67,11 @@ def sim_generation(mut_effect, genotype, mut_rate, fit_func, mean_0, v_0, r_0=No
     
     # Germline mutation
     if mut_rate > 0:
-        genotype_mut = sim_mutation(genotype=genotype, mut_rate=mut_rate) # This still returns nans if it is nans
+        genotype_mut = sim_mutation(genotype=genotype, mut_rate=mut_rate, ploidy=ploidy) # This still returns nans if it is nans
     else:
         genotype_mut = genotype
     # Reproduction
-    genotype_next, n_offspring = sim_reproduction(popsize, genotype_mut, w)
+    genotype_next, n_offspring = sim_reproduction(popsize, genotype_mut, w, ploidy=ploidy)
     #if n_offspring.sum() == 0:
     #    raise RuntimeError("No individuals survived")
     return Generation(genotype = genotype,
@@ -74,11 +79,12 @@ def sim_generation(mut_effect, genotype, mut_rate, fit_func, mean_0, v_0, r_0=No
                       breed_val = A, 
                       phenotype = z, 
                       fitness = w,
-                      n_offspring = n_offspring
+                      n_offspring = n_offspring,
+                      ploidy = ploidy
                      )
 
 
-def sim_generations(n_gen, mut_effect, genotype, mut_rate, mean_0, v_0, fit_func, r_0 = None, seed = None, record = True, **kwargs):
+def sim_generations(n_gen, mut_effect, genotype, mut_rate, mean_0, v_0, fit_func, r_0 = None, seed = None, record = True, ploidy = 2, **kwargs):
     """
     Simulates multiple generations.
 
@@ -108,6 +114,8 @@ def sim_generations(n_gen, mut_effect, genotype, mut_rate, mean_0, v_0, fit_func
         Seed of the random number generator.
     record : bool, default True
         Whether the intermediate generations are recorded.
+    ploidy : int, default 2
+        Ploidy, 1 (haploid) or 2 (diploid). Genotype takes values 0, ..., ploidy.
     **kwargs
         Extra arguments passed to the fitness function.
 
@@ -118,6 +126,7 @@ def sim_generations(n_gen, mut_effect, genotype, mut_rate, mean_0, v_0, fit_func
         If `record` is False, a list of 2: the first element is the number of generations
         simulated, and the second is the `Generation` object of the last generation.
     """
+    _check_ploidy(ploidy)
     if seed is not None:
         np.random.seed(seed)
     if record:
@@ -125,7 +134,7 @@ def sim_generations(n_gen, mut_effect, genotype, mut_rate, mean_0, v_0, fit_func
         genotype_cur = genotype
         if n_gen == 0:
             i = 0
-            while not (np.all(np.all(genotype_cur == 0, axis = 1) | np.all(genotype_cur == 2, axis = 1)) or np.all(np.isnan(genotype_cur))):
+            while not (np.all(np.all(genotype_cur == 0, axis = 1) | np.all(genotype_cur == ploidy, axis = 1)) or np.all(np.isnan(genotype_cur))):
             #while not (np.all(np.isin(genotype_cur, [0,2])) or np.all(np.isnan(genotype_cur))):
             #while np.any(genotype_cur == 1) or not np.isnan(genotype_cur[0,0]):
                 generations_list.append(
@@ -136,6 +145,7 @@ def sim_generations(n_gen, mut_effect, genotype, mut_rate, mean_0, v_0, fit_func
                                    mean_0 = mean_0,
                                    v_0 = v_0,
                                    r_0 = r_0,
+                                   ploidy = ploidy,
                                    **kwargs))
                 genotype_cur = generations_list[-1].genotype_next
                 i+=1
@@ -151,6 +161,7 @@ def sim_generations(n_gen, mut_effect, genotype, mut_rate, mean_0, v_0, fit_func
                                    mean_0 = mean_0,
                                    v_0 = v_0,
                                    r_0 = r_0,
+                                   ploidy = ploidy,
                                    **kwargs))
                 genotype_cur = generations_list[-1].genotype_next
         generations = Generations(genotype = np.array([generation.genotype for generation in generations_list]), 
@@ -159,14 +170,15 @@ def sim_generations(n_gen, mut_effect, genotype, mut_rate, mean_0, v_0, fit_func
                                   phenotype = np.array([generation.phenotype for generation in generations_list]),
                                   fitness = np.array([generation.fitness for generation in generations_list]),
                                   n_offspring = np.array([generation.n_offspring for generation in generations_list]),
-                                  n_gen = len(generations_list)
+                                  n_gen = len(generations_list),
+                                  ploidy = ploidy
                                   )
         return generations
     else: # i.e. record is False
         genotype_cur = genotype
         if n_gen == 0:
             i = 0
-            while not (np.all(np.all(genotype_cur == 0, axis = 1) | np.all(genotype_cur == 2, axis = 1))  or np.all(np.isnan(genotype_cur))) :
+            while not (np.all(np.all(genotype_cur == 0, axis = 1) | np.all(genotype_cur == ploidy, axis = 1))  or np.all(np.isnan(genotype_cur))) :
                 gen = sim_generation(mut_effect = mut_effect, 
                                genotype = genotype_cur, 
                                mut_rate = mut_rate, 
@@ -174,6 +186,7 @@ def sim_generations(n_gen, mut_effect, genotype, mut_rate, mean_0, v_0, fit_func
                                mean_0 = mean_0,
                                v_0 = v_0,
                                r_0 = r_0,
+                               ploidy = ploidy,
                                **kwargs)
                 genotype_cur = gen.genotype_next
                 i+=1
@@ -188,6 +201,7 @@ def sim_generations(n_gen, mut_effect, genotype, mut_rate, mean_0, v_0, fit_func
                                      mean_0 = mean_0,
                                      v_0 = v_0,
                                      r_0 = r_0,
+                                     ploidy = ploidy,
                                      **kwargs)
                 genotype_cur = gen.genotype_next
             i+=1 # I know this is ugly...
@@ -195,9 +209,12 @@ def sim_generations(n_gen, mut_effect, genotype, mut_rate, mean_0, v_0, fit_func
 
 
 
-def sim_mutation(genotype, mut_rate):
+def sim_mutation(genotype, mut_rate, ploidy=2):
     """
     Simulates mutation.
+
+    Each gene copy mutates independently with probability `mut_rate`
+    (0 to 1 and 1 to 0 at the same rate).
 
     Parameters
     ----------
@@ -205,27 +222,34 @@ def sim_mutation(genotype, mut_rate):
         2D array representing the genotype table before mutation.
     mut_rate : float
         Mutation rate per locus per generation.
+    ploidy : int, default 2
+        Ploidy, 1 (haploid) or 2 (diploid).
 
     Returns
     -------
     np.ndarray
         2D array representing the genotype table after mutation.
     """
-    # Compute transition matrix
-    transition_matrix = np.array([[(1 - mut_rate)**2, 2 * mut_rate * (1 - mut_rate), mut_rate**2],
-                                  [mut_rate * (1 - mut_rate), (1 - mut_rate)**2 + mut_rate**2, mut_rate * (1 - mut_rate)],
-                                  [mut_rate**2, 2 * mut_rate * (1 - mut_rate), (1 - mut_rate)**2]])
+    _check_ploidy(ploidy)
+    # Compute transition matrix. Row g: a genotype with g copies of allele 1 ends up with
+    # (g copies that stay 1) + (ploidy - g copies that become 1) copies of allele 1.
+    transition_matrix = np.zeros((ploidy + 1, ploidy + 1))
+    for g in range(ploidy + 1):
+        stay = binom.pmf(np.arange(g + 1), g, 1 - mut_rate)
+        gain = binom.pmf(np.arange(ploidy - g + 1), ploidy - g, mut_rate)
+        transition_matrix[g] = np.convolve(stay, gain)
+    states = range(ploidy + 1)
 
-    # Count the number of entries in the genotype matrix for each of the 3 genotypes
-    n_sites_genotype = np.array([(genotype == i).sum() for i in range(3)])
+    # Count the number of entries in the genotype matrix for each genotype
+    n_sites_genotype = np.array([(genotype == i).sum() for i in states])
     # Make mapping of genotype to a set of index of the genotype matrix
-    idx_sites_genotype = {i : np.where(genotype == i) for i in range(3)}
+    idx_sites_genotype = {i : np.where(genotype == i) for i in states}
     # Make realised transition count matrix, where (i, j) has number of sites with genotype i which mutate into j
-    n_sites_muts = np.array([np.random.multinomial(n_sites_genotype[i], transition_matrix[i]) for i in range(3)])
+    n_sites_muts = np.array([np.random.multinomial(n_sites_genotype[i], transition_matrix[i]) for i in states])
     # Introduce mutations
     genotype_mut = genotype.copy()
-    for i in range(3):
-        geno_muts = np.repeat([0,1,2], n_sites_muts[i])
+    for i in states:
+        geno_muts = np.repeat(list(states), n_sites_muts[i])
         np.random.shuffle(geno_muts)
         genotype_mut[idx_sites_genotype[i]] = geno_muts
     # Return mutated genotype matrix
@@ -272,7 +296,7 @@ def sim_pheno(breed_val: BreedVal, mean_0, v_0, r_0=None):
 
 
 
-def sim_reproduction(popsize, genotype, fitness):
+def sim_reproduction(popsize, genotype, fitness, ploidy=2):
     """
     Simulates reproduction.
 
@@ -284,15 +308,19 @@ def sim_reproduction(popsize, genotype, fitness):
         2D array of shape (L, N) representing genotype of parents.
     fitness : np.ndarray
         1D array of length N representing fitness of parents.
+    ploidy : int, default 2
+        Ploidy, 1 (haploid) or 2 (diploid).
+        Haploid offspring are copies of one parent. Diploid offspring have two parents.
 
     Returns
     -------
     genotype_next : np.ndarray
         2D array of shape (L, N) representing genotype of the offspring.
     n_offspring : np.ndarray
-        1D array of length N whose sum should be 2N.
+        1D array of length N whose sum should be ploidy * N.
         n_offspring[i] holds the number of offspring of parent individual i.
     """
+    _check_ploidy(ploidy)
     # number of offspring per genotype of each genotype
     n_loci = genotype.shape[0]
     if fitness.sum() == 0:
@@ -300,16 +328,16 @@ def sim_reproduction(popsize, genotype, fitness):
         n_offspring = np.zeros(popsize, dtype = int)
         #raise RuntimeError("Fitness of all individuals is 0")
         return genotype_next, n_offspring
-    n_offspring = np.random.multinomial(n = 2 * popsize, pvals = fitness/fitness.sum())
+    n_offspring = np.random.multinomial(n = ploidy * popsize, pvals = fitness/fitness.sum())
 
-    # index of 2N parents
+    # index of ploidy * N parents
     sam = np.repeat(range(popsize), n_offspring)
-    # Shuffle the 2N parents
+    # Shuffle the parents
     np.random.shuffle(sam)
     # Reshape parents so that they are in pairs
-    sam = sam.reshape(popsize, 2)
+    sam = sam.reshape(popsize, ploidy)
     # Mating
-    genotype_next = np.random.binomial(1, genotype[:,sam]/2 ).sum(axis = 2)
+    genotype_next = np.random.binomial(1, genotype[:,sam]/ploidy ).sum(axis = 2)
     return genotype_next, n_offspring
 
 
@@ -362,7 +390,7 @@ def run_replicates(n_reps, max_workers = os.cpu_count(), seeds = None, **kwargs)
 
 
 
-def sim_genotype_coalescent(L, N, mu, seed=None):
+def sim_genotype_coalescent(L, N, mu, seed=None, ploidy=2):
     """
     Generates a genotype table based on coalescent.
 
@@ -371,11 +399,14 @@ def sim_genotype_coalescent(L, N, mu, seed=None):
     L : int
         Number of loci.
     N : int
-        Diploid population size.
+        Population size (number of individuals).
     mu : float
         Mutation rate.
     seed : int or None, optional
         Random seed. If None (default), the result is not repeatable.
+    ploidy : int, default 2
+        Ploidy, 1 (haploid) or 2 (diploid). There are `ploidy * N` gene copies.
+        Theta is 2 * ploidy * N * mu (4 N mu for diploids, 2 N mu for haploids).
 
     Returns
     -------
@@ -383,18 +414,20 @@ def sim_genotype_coalescent(L, N, mu, seed=None):
         Array of shape (L, N) with the genotype of N individuals at L loci.
 
     """
+    _check_ploidy(ploidy)
     # random number generator; `rng` can be a seed (for repeatable results) or None
     rng = np.random.default_rng(seed)
 
-    # theta = 4 N mu, as in coalescent theory
-    theta = 4 * N * mu
+    # theta = 2 * (number of gene copies) * mu = 2 * ploidy * N * mu, as in coalescent theory
+    # (4 N mu for diploids, 2 N mu for haploids)
+    theta = 2 * ploidy * N * mu
 
-    # prob[i] = probability that a locus has i copies of allele 1, for i = 0, 1, ..., 2N - 1
+    # prob[i] = probability that a locus has i copies of allele 1, for i = 0, 1, ..., ploidy*N - 1
     #prob = np.empty(2 * N)
 
-    # for i = 0, 1, ..., 2N - 1 the expected fraction of loci is theta / i
-    prob = np.zeros(2*N)
-    prob[1:] = theta / np.arange(1, 2 * N)
+    # for i = 0, 1, ..., ploidy*N - 1 the expected fraction of loci is theta / i
+    prob = np.zeros(ploidy*N)
+    prob[1:] = theta / np.arange(1, ploidy * N)
     # the sum of theta / i was too big, so the probability of class 0 became negative
     if prob.sum() > 1:
         raise ValueError("theta * sum(1/i) > 1: mu is too large")
@@ -407,7 +440,7 @@ def sim_genotype_coalescent(L, N, mu, seed=None):
 
     # one number per locus: how many copies of allele 1 it has
     # e.g. counts = [3, 2, 1] gives copies = [0, 0, 0, 1, 1, 2]
-    copies = np.repeat(np.arange(2 * N), counts)
+    copies = np.repeat(np.arange(ploidy * N), counts)
     copies = rng.permutation(copies)
 
     # empty genotype table: L rows (loci), N columns (individuals)
@@ -415,7 +448,7 @@ def sim_genotype_coalescent(L, N, mu, seed=None):
 
     for locus in range(L):
         i = copies[locus]                                    # copies of allele 1 at this locus
-        chosen = rng.choice(2 * N, size=i, replace=False)    # which gene copies carry allele 1
+        chosen = rng.choice(ploidy * N, size=i, replace=False)    # which gene copies carry allele 1
         for c in chosen:
-            genotype[locus, c // 2] += 1                            # add 1 to the individual who owns gene copy c
+            genotype[locus, c // ploidy] += 1                            # add 1 to the individual who owns gene copy c
     return genotype

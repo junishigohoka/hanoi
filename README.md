@@ -8,12 +8,12 @@ A Python package for population genetic simulation with Heritable Additive Noise
 
 Classical quantitative genetics assumes that alleles shift the *mean* of a trait. HANOI (**H**eritable **A**dditive **NO**ise) additionally lets alleles change the trait's **variance** (and the **correlation** of noise between traits). That is, the noise of the phenotype is itself heritable, so selection can act on how variable, or how correlated, traits are, e.g. bet-hedging, canalisation or developmental instability.
 
-HANOI is a forward-in-time, Wright–Fisher-style simulator of a diploid population of size `N` with `L` biallelic loci and `n` traits:
+HANOI is a forward-in-time, Wright–Fisher-style simulator of a population of size `N` with `L` biallelic loci and `n` traits. The population is diploid by default, and haploid with `ploidy=1` (see the Ploidy section below):
 
-1. **Breeding values.** Each allele 1 adds a mutation effect to the breeding value of the mean, of `ln(variance)` and of `artanh(correlation)`. Effects are additive across loci: `A = 1/2 * effect @ genotype`.
+1. **Breeding values.** Each allele 1 adds a mutation effect to the breeding value of the mean, of `ln(variance)` and of `artanh(correlation)`. Effects are additive across loci: `A = 1/ploidy * effect @ genotype`, i.e. the effect averaged over gene copies (`1/2` for diploids).
 2. **Phenotype.** Each individual's phenotype is drawn from a (multivariate) normal distribution with mean `mean_0 + A_mean`. The noise is *log-additive*: the variance of each trait is `v_0 * exp(A_ln_var)` (always positive), and the correlation of each trait pair is `tanh(artanh(r_0) + A_artanh_cor)` (always between -1 and 1). The covariance of two traits is `r * sqrt(v_i * v_j)`.
 3. **Fitness.** A fitness function maps phenotype to fitness.
-4. **Mutation and reproduction.** Germline mutation (0 ↔ 1 ↔ 2 allele counts), then 2N offspring slots are drawn multinomially in proportion to fitness and paired at random.
+4. **Mutation and reproduction.** Germline mutation (each gene copy flips between allele 0 and 1, so diploid allele counts move 0 ↔ 1 ↔ 2), then `ploidy * N` offspring slots are drawn multinomially in proportion to fitness. Diploid parents are paired at random; haploid offspring are copies of one parent.
 
 Typical uses are tracking allele frequencies, fixation times and fixation outcomes of variance-modifying alleles under different selection regimes.
 
@@ -40,7 +40,7 @@ M = hanoi.MutEffect(
     artanh_cor=np.zeros((0, L)),         # no trait pairs when n = 1
 )
 
-# Genotype table of shape (L, N); entries are allele-1 counts (0, 1, 2)
+# Genotype table of shape (L, N); entries are allele-1 counts (0, 1, 2; or 0, 1 if haploid)
 G = np.zeros((L, N))
 G[0, :50] = 1
 G[1, :50] = 1
@@ -75,13 +75,13 @@ Small ready-made inputs are available from `hanoi.sample_data_1()` (1 locus, 1 t
 
 | Object | Shape | Meaning |
 |---|---|---|
-| `genotype` | `(L, N)` | allele-1 count (0/1/2) of individual `j` at locus `i` |
+| `genotype` | `(L, N)` | allele-1 count (0/1/2, or 0/1 if haploid) of individual `j` at locus `i` |
 | `MutEffect.mean` / `.ln_var` | `(n, L)` | effect of allele 1 at each locus on the mean / on `ln(variance)` of each trait |
 | `MutEffect.artanh_cor` | `(choose(n, 2), L)` | effect on `artanh(correlation)` of each trait pair, in `scipy.spatial.distance.squareform` order |
 | `v_0` | `(n,)` | baseline variance of each trait; must be positive |
 | `r_0` | `(choose(n, 2),)` | baseline correlation of each trait pair; must be strictly between -1 and 1 |
 | `phenotype` | `(N, n)` | phenotype of individual `i` for trait `j` |
-| `fitness`, `n_offspring` | `(N,)` | per-parent fitness and offspring number (sums to `2N`) |
+| `fitness`, `n_offspring` | `(N,)` | per-parent fitness and offspring number (sums to `ploidy * N`) |
 
 Use `hanoi.comp_varcov(breed_val, v_0, r_0)` to get the `(N, n, n)` variance-covariance matrices of phenotypic noise. With three or more traits, valid pairwise correlations do not guarantee a valid matrix, so an error is raised if any matrix is not positive definite.
 
@@ -101,6 +101,23 @@ sims = hanoi.run_replicates(
 )
 fixation_times = [s[0] for s in sims]
 ```
+
+## Ploidy
+
+`sim_generations`, `sim_generation`, `sim_mutation`, `sim_reproduction`, `comp_breed_val`, `sim_genotype_coalescent`, `comp_alpha_m` and `comp_L_ij` take `ploidy`, which is `2` (diploid, the default) or `1` (haploid). Other values raise an error. `run_replicates` passes it on through `kwargs`.
+
+```python
+sim = hanoi.sim_generations(n_gen=100, ploidy=1, genotype=G01, ...)  # G01 contains only 0 and 1
+```
+
+With `ploidy=1`:
+- genotypes are 0 or 1, and a locus is fixed when all individuals have the same value;
+- the breeding value is `effect @ genotype`;
+- each offspring is a copy of one parent, and `n_offspring` sums to `N`;
+- `sim_genotype_coalescent` uses `theta = 2 * ploidy * N * mu` (`4Nμ` for diploids, `2Nμ` for haploids);
+- `comp_alpha_m` and `comp_L_ij` use `ploidy * N - 1` in place of `2N - 1`. The leading factor 2 is the same for both ploidies.
+
+`Generation` and `Generations` store `ploidy`, and `allele_freqs()` divides by it.
 
 ## Fitness functions
 
