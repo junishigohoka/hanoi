@@ -87,9 +87,9 @@ Use `hanoi.comp_varcov(breed_val, v_0, r_0)` to get the `(N, n, n)` variance-cov
 
 ## Main functions
 
-- `hanoi.sim_generations(n_gen, ..., record=True)` simulates many generations. With `record=True` it returns a `Generations` object, with `record=False` a list `[n_gen, last_generation]`, which is lighter on memory. `n_gen=0` runs until every locus is fixed.
+- `hanoi.sim_generations(n_gen, ..., record=True)` simulates many generations. With `record=True` it returns a `Generations` object, with `record=False` a list `[n_gen, last_generation]`, which is lighter on memory. `n_gen=0` runs until every locus is fixed. With `loci=[...]` (row indices) it runs until only those loci are fixed.
 - `hanoi.sim_generation(...)` simulates a single generation and returns a `Generation`.
-- `hanoi.run_replicates(n_reps, max_workers=..., seeds=None, **kwargs)` runs `sim_generations` many times in parallel processes; `kwargs` are passed on to `sim_generations`.
+- `hanoi.run_replicates(n_reps, max_workers=..., seeds=None, **kwargs)` runs `sim_generations` many times in parallel processes; `kwargs` are passed on to `sim_generations`. `genotype` can be one table shared by all replicates, or a list of `n_reps` tables (or a 3D array `(n_reps, L, N)`); replicate `i` then starts from table `i`.
 - Building blocks: `comp_breed_val`, `sim_pheno`, `sim_mutation`, `sim_reproduction`.
 
 ```python
@@ -100,6 +100,18 @@ sims = hanoi.run_replicates(
     fit_func="fit_neutral", record=False,
 )
 fixation_times = [s[0] for s in sims]
+```
+
+## Random genotypes across replicates
+
+Make one genotype table per replicate, then pass the list as `genotype`:
+
+```python
+tables = [np.vstack([geno_vqtl, hanoi.sim_genotype_coalescent(L=1000, N=N, mu=1e-4, ploidy=1)])
+          for _ in range(n_reps)]
+sims = hanoi.run_replicates(n_reps=n_reps, genotype=tables, n_gen=0,
+                            loci=[0],  # stop when locus 0 is fixed
+                            ...)
 ```
 
 ## Ploidy

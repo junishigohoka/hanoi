@@ -84,7 +84,18 @@ def sim_generation(mut_effect, genotype, mut_rate, fit_func, mean_0, v_0, r_0=No
                      )
 
 
-def sim_generations(n_gen, mut_effect, genotype, mut_rate, mean_0, v_0, fit_func, r_0 = None, seed = None, record = True, ploidy = 2, **kwargs):
+def _all_fixed(genotype, ploidy, loci=None):
+    """
+    True if the watched loci are fixed (all 0 or all `ploidy`), or if the population is extinct (all nan).
+    `loci` is an array of row indices, or None for all loci.
+    """
+    if np.all(np.isnan(genotype)):
+        return True
+    g = genotype if loci is None else genotype[loci]
+    return bool(np.all(np.all(g == 0, axis = 1) | np.all(g == ploidy, axis = 1)))
+
+
+def sim_generations(n_gen, mut_effect, genotype, mut_rate, mean_0, v_0, fit_func, r_0 = None, seed = None, record = True, ploidy = 2, loci = None, **kwargs):
     """
     Simulates multiple generations.
 
@@ -92,7 +103,7 @@ def sim_generations(n_gen, mut_effect, genotype, mut_rate, mean_0, v_0, fit_func
     ----------
     n_gen : int
         Number of generations to simulate.
-        n_gen = 0 runs the simulation until all loci are fixed in the population.
+        n_gen = 0 runs the simulation until all loci (or only the loci given by `loci`) are fixed.
     mut_effect : MutEffect
         Mutation effect.
     genotype : np.ndarray
@@ -116,6 +127,10 @@ def sim_generations(n_gen, mut_effect, genotype, mut_rate, mean_0, v_0, fit_func
         Whether the intermediate generations are recorded.
     ploidy : int, default 2
         Ploidy, 1 (haploid) or 2 (diploid). Genotype takes values 0, ..., ploidy.
+    loci : array-like of int, optional
+        Row indices of the loci to watch when `n_gen = 0`. The simulation stops when
+        these loci are fixed (all 0 or all `ploidy`). Other loci are ignored.
+        If None (default), all loci are watched. Not used when `n_gen > 0`.
     **kwargs
         Extra arguments passed to the fitness function.
 
@@ -127,6 +142,14 @@ def sim_generations(n_gen, mut_effect, genotype, mut_rate, mean_0, v_0, fit_func
         simulated, and the second is the `Generation` object of the last generation.
     """
     _check_ploidy(ploidy)
+    if loci is not None:
+        loci = np.atleast_1d(np.asarray(loci))
+        if loci.size == 0:
+            raise ValueError("loci must not be empty")
+        if loci.dtype.kind not in "iu":
+            raise ValueError("loci must be integer indices")
+        if np.any(loci < -genotype.shape[0]) or np.any(loci >= genotype.shape[0]):
+            raise ValueError("loci has an index outside the genotype table")
     if seed is not None:
         np.random.seed(seed)
     if record:
@@ -134,9 +157,7 @@ def sim_generations(n_gen, mut_effect, genotype, mut_rate, mean_0, v_0, fit_func
         genotype_cur = genotype
         if n_gen == 0:
             i = 0
-            while not (np.all(np.all(genotype_cur == 0, axis = 1) | np.all(genotype_cur == ploidy, axis = 1)) or np.all(np.isnan(genotype_cur))):
-            #while not (np.all(np.isin(genotype_cur, [0,2])) or np.all(np.isnan(genotype_cur))):
-            #while np.any(genotype_cur == 1) or not np.isnan(genotype_cur[0,0]):
+            while not _all_fixed(genotype_cur, ploidy, loci):
                 generations_list.append(
                     sim_generation(mut_effect = mut_effect, 
                                    genotype = genotype_cur, 
@@ -178,7 +199,7 @@ def sim_generations(n_gen, mut_effect, genotype, mut_rate, mean_0, v_0, fit_func
         genotype_cur = genotype
         if n_gen == 0:
             i = 0
-            while not (np.all(np.all(genotype_cur == 0, axis = 1) | np.all(genotype_cur == ploidy, axis = 1))  or np.all(np.isnan(genotype_cur))) :
+            while not _all_fixed(genotype_cur, ploidy, loci):
                 gen = sim_generation(mut_effect = mut_effect, 
                                genotype = genotype_cur, 
                                mut_rate = mut_rate, 
@@ -356,6 +377,9 @@ def run_replicates(n_reps, max_workers = os.cpu_count(), seeds = None, **kwargs)
         If omitted, random seeds are generated.
     **kwargs
         Extra arguments passed to `hanoi.sim_generations`.
+        `genotype` can be one 2D table (shared by all replicates), or a list of `n_reps`
+        2D tables (or a 3D array of shape (n_reps, L, N)). In the latter case,
+        replicate i starts from the i-th table.
 
     Returns
     -------
@@ -374,10 +398,20 @@ def run_replicates(n_reps, max_workers = os.cpu_count(), seeds = None, **kwargs)
     elif len(seeds) != n_reps:
         raise ValueError("Length of seeds must equal n_reps")
 
+    # one genotype table per replicate? (list of 2D tables or 3D array)
+    genotypes = None
+    g = kwargs.get("genotype")
+    if isinstance(g, (list, tuple)) or (isinstance(g, np.ndarray) and g.ndim == 3):
+        if len(g) != n_reps:
+            raise ValueError("Number of genotype tables must equal n_reps")
+        genotypes = list(g)
+        kwargs = {k: v for k, v in kwargs.items() if k != "genotype"}
+
     with ProcessPoolExecutor(max_workers=max_workers) as executor:
         # Schedule all tasks
         futures = {
-            executor.submit(sim_generations, seed=seed, **kwargs): i
+            executor.submit(sim_generations, seed=seed,
+                            **(kwargs if genotypes is None else {**kwargs, "genotype": genotypes[i]})): i
             for i, seed in enumerate(seeds)
         }
         
