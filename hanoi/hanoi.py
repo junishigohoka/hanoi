@@ -401,7 +401,7 @@ def comp_alpha_m(G_m, L_m_diag, mu, N, ploidy=2):
     """
     G_m = np.asarray(G_m)
     L_m_diag = np.asarray(L_m_diag)
-    return np.sqrt((2 * np.diag(G_m))/(mu * L_m_diag * (ploidy * N - 1)))
+    return np.sqrt((ploidy * np.diag(G_m))/(mu * L_m_diag * (ploidy * N - 1)))
 
 
 def comp_L_ij(G_m, L_m_diag, mu, N, ploidy=2):
