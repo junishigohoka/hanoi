@@ -8,4 +8,4 @@ from scipy.spatial.distance import squareform
 import concurrent.futures as futures
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor, as_completed
 
-__version__ = "0.3.1"
+__version__ = "0.4.0"

@@ -331,14 +331,16 @@ def sim_reproduction(popsize, genotype, fitness, ploidy=2):
         1D array of length N representing fitness of parents.
     ploidy : int, default 2
         Ploidy, 1 (haploid) or 2 (diploid).
-        Haploid offspring are copies of one parent. Diploid offspring have two parents.
+        Every offspring has two parents, for both ploidies, and all loci are unlinked.
+        A diploid offspring gets one gamete from each parent.
+        A haploid offspring copies each locus from one of its two parents, chosen at random.
 
     Returns
     -------
     genotype_next : np.ndarray
         2D array of shape (L, N) representing genotype of the offspring.
     n_offspring : np.ndarray
-        1D array of length N whose sum should be ploidy * N.
+        1D array of length N whose sum is 2 * N (each offspring has two parents).
         n_offspring[i] holds the number of offspring of parent individual i.
     """
     _check_ploidy(ploidy)
@@ -349,16 +351,22 @@ def sim_reproduction(popsize, genotype, fitness, ploidy=2):
         n_offspring = np.zeros(popsize, dtype = int)
         #raise RuntimeError("Fitness of all individuals is 0")
         return genotype_next, n_offspring
-    n_offspring = np.random.multinomial(n = ploidy * popsize, pvals = fitness/fitness.sum())
+    n_offspring = np.random.multinomial(n = 2 * popsize, pvals = fitness/fitness.sum())
 
-    # index of ploidy * N parents
+    # index of 2N parents
     sam = np.repeat(range(popsize), n_offspring)
     # Shuffle the parents
     np.random.shuffle(sam)
     # Reshape parents so that they are in pairs
-    sam = sam.reshape(popsize, ploidy)
+    sam = sam.reshape(popsize, 2)
     # Mating
-    genotype_next = np.random.binomial(1, genotype[:,sam]/ploidy ).sum(axis = 2)
+    if ploidy == 2:
+        # each parent passes one gamete, drawn independently at each locus
+        genotype_next = np.random.binomial(1, genotype[:,sam]/2).sum(axis = 2)
+    else:
+        # each locus is copied from one of the two parents, chosen independently
+        pick = np.random.binomial(1, 0.5, size = (n_loci, popsize)).astype(bool)
+        genotype_next = np.where(pick, genotype[:, sam[:, 0]], genotype[:, sam[:, 1]])
     return genotype_next, n_offspring
 
 

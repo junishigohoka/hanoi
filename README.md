@@ -13,7 +13,7 @@ HANOI is a forward-in-time, Wright–Fisher-style simulator of a population of s
 1. **Breeding values.** Each allele 1 adds a mutation effect to the breeding value of the mean, of `ln(variance)` and of `artanh(correlation)`. Effects are additive across loci: `A = 1/ploidy * effect @ genotype`, i.e. the effect averaged over gene copies (`1/2` for diploids).
 2. **Phenotype.** Each individual's phenotype is drawn from a (multivariate) normal distribution with mean `mean_0 + A_mean`. The noise is *log-additive*: the variance of each trait is `v_0 * exp(A_ln_var)` (always positive), and the correlation of each trait pair is `tanh(artanh(r_0) + A_artanh_cor)` (always between -1 and 1). The covariance of two traits is `r * sqrt(v_i * v_j)`.
 3. **Fitness.** A fitness function maps phenotype to fitness.
-4. **Mutation and reproduction.** Germline mutation (each gene copy flips between allele 0 and 1, so diploid allele counts move 0 ↔ 1 ↔ 2), then `ploidy * N` offspring slots are drawn multinomially in proportion to fitness. Diploid parents are paired at random; haploid offspring are copies of one parent.
+4. **Mutation and reproduction.** Germline mutation (each gene copy flips between allele 0 and 1, so diploid allele counts move 0 ↔ 1 ↔ 2), then `2N` parent slots are drawn multinomially in proportion to fitness and paired at random, for both ploidies. A diploid offspring gets one gamete from each parent. A haploid offspring copies each locus from one of its two parents, chosen at random. So all loci are unlinked, for both ploidies.
 
 Typical uses are tracking allele frequencies, fixation times and fixation outcomes of variance-modifying alleles under different selection regimes.
 
@@ -81,7 +81,7 @@ Small ready-made inputs are available from `hanoi.sample_data_1()` (1 locus, 1 t
 | `v_0` | `(n,)` | baseline variance of each trait; must be positive |
 | `r_0` | `(choose(n, 2),)` | baseline correlation of each trait pair; must be strictly between -1 and 1 |
 | `phenotype` | `(N, n)` | phenotype of individual `i` for trait `j` |
-| `fitness`, `n_offspring` | `(N,)` | per-parent fitness and offspring number (sums to `ploidy * N`) |
+| `fitness`, `n_offspring` | `(N,)` | per-parent fitness and offspring number (sums to `2N`) |
 
 Use `hanoi.comp_varcov(breed_val, v_0, r_0)` to get the `(N, n, n)` variance-covariance matrices of phenotypic noise. With three or more traits, valid pairwise correlations do not guarantee a valid matrix, so an error is raised if any matrix is not positive definite.
 

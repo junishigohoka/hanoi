@@ -142,7 +142,7 @@ class Generation:
         Fitness of parents, a 1D array of length N.
         fitness[i] holds the fitness of individual i.
     n_offspring : np.ndarray
-        Number of offspring, a 1D array of length N whose sum should be ploidy * N.
+        Number of offspring, a 1D array of length N whose sum is 2 * N.
         n_offspring[i] holds the number of offspring of parent individual i.
         Selfing is allowed, and in case of selfing, the number of offspring is counted twice.
     genotype_next : np.ndarray
@@ -200,7 +200,7 @@ class Generations(Generation):
         Fitness matrices of parents, a 2D array of shape (n_gen, N).
         fitness[t, i] holds the fitness of individual i at generation t.
     n_offspring : np.ndarray
-        Number of offspring, a 2D array of shape (n_gen, N) whose sum over axis 1 should be ploidy * N.
+        Number of offspring, a 2D array of shape (n_gen, N) whose sum over axis 1 is 2 * N.
         n_offspring[t, i] holds the number of offspring of parent individual i at generation t.
         Selfing is allowed, and in case of selfing, the number of offspring is counted twice.
     genotype_next : np.ndarray

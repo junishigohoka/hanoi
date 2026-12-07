@@ -28,16 +28,26 @@ def test_breed_val_scales_with_ploidy():
     assert diploid.mean[0, 0] == pytest.approx(0.5)
 
 
-def test_haploid_reproduction_copies_parents():
-    # Haploid: N offspring, each a copy of exactly one parent.
+def test_haploid_reproduction_has_2N_slots_and_stays_binary():
     np.random.seed(1)
     genotype = np.array([[0, 1, 0, 1, 1]])
-    fitness = np.ones(5)
-    child, n_off = hanoi.sim_reproduction(5, genotype, fitness, ploidy=1)
-    assert n_off.sum() == 5
+    child, n_off = hanoi.sim_reproduction(5, genotype, np.ones(5), ploidy=1)
+    assert n_off.sum() == 10
+    assert child.shape == (1, 5)
     assert set(np.unique(child)) <= {0, 1}
-    # Each child equals the genotype of its parent, so child counts follow n_off
-    assert child.sum() == (n_off * genotype[0]).sum()
+
+
+def test_haploid_loci_are_unlinked():
+    # Parents carry either 00 or 11. With linked loci, children would only be 00 or 11.
+    # With unlinked loci, a child is mixed (01 or 10) with probability 1/2 * 1/2 = 1/4:
+    # the two loci pick different parents (1/2) and the two parents differ (1/2).
+    np.random.seed(2)
+    N = 4000
+    genotype = np.zeros((2, N), dtype=int)
+    genotype[:, N // 2:] = 1
+    child, _ = hanoi.sim_reproduction(N, genotype, np.ones(N), ploidy=1)
+    mixed = (child[0] != child[1]).mean()
+    assert 0.22 < mixed < 0.28    # expected 0.25
 
 
 def test_diploid_reproduction_has_2N_slots():
